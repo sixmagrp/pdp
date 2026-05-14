@@ -1,0 +1,201 @@
+<h2 class="sr-only">Interactive Fourier series convergence analysis for reservoir pressure, showing error vs number of terms and pressure profile across formation length.</h2>
+
+<style>
+.ctrl { display:flex; align-items:center; gap:10px; margin-bottom:14px; flex-wrap:wrap; }
+.ctrl label { font-size:13px; color:var(--color-text-secondary); white-space:nowrap; }
+.ctrl input[type=range] { flex:1; min-width:120px; }
+.ctrl .val { font-size:14px; font-weight:500; min-width:52px; color:var(--color-text-primary); }
+.sec-title { font-size:13px; font-weight:500; color:var(--color-text-secondary); margin-bottom:8px; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.card { background:var(--color-background-primary); border:0.5px solid var(--color-border-tertiary); border-radius:var(--border-radius-lg); padding:14px; }
+.metric-row { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:16px; }
+.metric { background:var(--color-background-secondary); border-radius:var(--border-radius-md); padding:10px 12px; }
+.metric .mlabel { font-size:11px; color:var(--color-text-secondary); margin-bottom:3px; }
+.metric .mval { font-size:18px; font-weight:500; color:var(--color-text-primary); }
+.tbl { width:100%; border-collapse:collapse; font-size:12px; }
+.tbl th { font-size:11px; font-weight:500; color:var(--color-text-secondary); text-align:right; padding:4px 8px; border-bottom:0.5px solid var(--color-border-tertiary); }
+.tbl th:first-child { text-align:left; }
+.tbl td { padding:3px 8px; text-align:right; color:var(--color-text-primary); border-bottom:0.5px solid var(--color-border-tertiary); }
+.tbl td:first-child { text-align:left; font-weight:500; }
+.tbl tr:last-child td { border-bottom:none; }
+.badge { display:inline-block; padding:1px 6px; border-radius:4px; font-size:10px; font-weight:500; }
+.badge-ok { background:#EAF3DE; color:#3B6D11; }
+.badge-warn { background:#FAEEDA; color:#854F0B; }
+.badge-bad { background:#FCEBEB; color:#A32D2D; }
+@media(max-width:480px){.grid2{grid-template-columns:1fr;}}
+</style>
+
+<div style="padding:1rem 0 0.5rem;">
+
+<div class="metric-row">
+  <div class="metric"><div class="mlabel">ΔP</div><div class="mval">2000 psi</div></div>
+  <div class="metric"><div class="mlabel">η</div><div class="mval">50 ft²/day</div></div>
+  <div class="metric"><div class="mlabel">L</div><div class="mval">1000 ft</div></div>
+</div>
+
+<div class="ctrl">
+  <label>Time <i>t</i></label>
+  <input type="range" id="sl-t" min="1" max="500" value="50" step="1">
+  <span class="val"><span id="out-t">50</span> day</span>
+</div>
+<div class="ctrl">
+  <label>Position <i>x</i></label>
+  <input type="range" id="sl-x" min="0" max="100" value="50" step="1">
+  <span class="val"><span id="out-x">500</span> ft</span>
+</div>
+
+<div class="grid2" style="margin-bottom:16px;">
+  <div class="card">
+    <p class="sec-title">Relative error vs number of terms N</p>
+    <div style="position:relative;height:200px;">
+      <canvas id="errChart" role="img" aria-label="Line chart showing relative error decreasing as N increases from 1 to 30.">Relative error falls as N increases.</canvas>
+    </div>
+  </div>
+  <div class="card">
+    <p class="sec-title">Pressure profile P(x) at selected N</p>
+    <div style="position:relative;height:200px;">
+      <canvas id="profChart" role="img" aria-label="Pressure profiles across formation length for N=1,5,10,20 and reference N=100.">Pressure profiles at various N.</canvas>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <p class="sec-title">Term-by-term contribution at current <i>x</i> and <i>t</i></p>
+  <table class="tbl">
+    <thead>
+      <tr>
+        <th>n</th>
+        <th>λₙ (ft⁻¹)</th>
+        <th>Bₙ (psi)</th>
+        <th>exp(−ηλₙ²t)</th>
+        <th>Term (psi)</th>
+        <th>Cumul. u (psi)</th>
+        <th>% of u∞</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="tbl-body"></tbody>
+  </table>
+</div>
+
+<p style="font-size:11px;color:var(--color-text-tertiary);margin-top:10px;">
+  Reference u∞ = partial sum at N = 100 terms. Error = |u_N − u∞| / |u∞| × 100%.
+</p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+const PI = Math.PI;
+const dP = 2000, eta = 50, L = 1000, Pwf = 1500;
+
+function lambda(n){ return (2*n-1)*PI/(2*L); }
+function Bn(n){ return 4*dP/((2*n-1)*PI); }
+function term(n,x,t){ return Bn(n)*Math.sin(lambda(n)*x)*Math.exp(-eta*lambda(n)*lambda(n)*t); }
+function uSum(N,x,t){ let s=0; for(let n=1;n<=N;n++) s+=term(n,x,t); return s; }
+
+const NREF=100, NMAX=30, NX=40;
+
+let tVal=50, xVal=500;
+let errChart, profChart;
+
+const BLUE='#378ADD', TEAL='#1D9E75', CORAL='#D85A30', AMBER='#BA7517', GRAY='#888780';
+
+function buildErrChart(){
+  const ns=[]; const errs=[];
+  const uRef=uSum(NREF,xVal,tVal);
+  for(let N=1;N<=NMAX;N++){
+    ns.push(N);
+    const uN=uSum(N,xVal,tVal);
+    const e=Math.abs(uRef)>0.001?Math.abs(uN-uRef)/Math.abs(uRef)*100:0;
+    errs.push(parseFloat(e.toFixed(4)));
+  }
+  if(errChart) errChart.destroy();
+  errChart=new Chart(document.getElementById('errChart'),{
+    type:'line',
+    data:{labels:ns,datasets:[{label:'Error (%)',data:errs,borderColor:CORAL,backgroundColor:'transparent',borderWidth:2,pointRadius:2,pointBackgroundColor:CORAL,tension:0.3}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.parsed.y.toFixed(4)+'%'}}},
+      scales:{
+        x:{title:{display:true,text:'N (terms)',font:{size:11}},ticks:{color:'#888780',font:{size:10}},grid:{color:'rgba(128,128,128,0.1)'}},
+        y:{title:{display:true,text:'Error (%)',font:{size:11}},ticks:{color:'#888780',font:{size:10},callback:v=>v+'%'},grid:{color:'rgba(128,128,128,0.1)'},min:0}
+      }
+    }
+  });
+}
+
+function buildProfChart(){
+  const xs=[]; for(let i=0;i<=NX;i++) xs.push(Math.round(i*L/NX));
+  const Ns=[1,5,10,20];
+  const cols=[GRAY,AMBER,TEAL,BLUE];
+  const dashes=[[6,4],[4,2],[2,2],[]];
+  const datasets=Ns.map((N,i)=>({
+    label:'N='+N,
+    data:xs.map(x=>parseFloat((Pwf+uSum(N,x,tVal)).toFixed(2))),
+    borderColor:cols[i],backgroundColor:'transparent',borderWidth:i===3?2.5:1.5,
+    borderDash:dashes[i],pointRadius:0,tension:0.3
+  }));
+  datasets.push({
+    label:'N=100 (ref)',
+    data:xs.map(x=>parseFloat((Pwf+uSum(NREF,x,tVal)).toFixed(2))),
+    borderColor:'#D85A30',backgroundColor:'transparent',borderWidth:1,
+    borderDash:[3,3],pointRadius:0,tension:0.3
+  });
+  if(profChart) profChart.destroy();
+  profChart=new Chart(document.getElementById('profChart'),{
+    type:'line',
+    data:{labels:xs,datasets},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false}},
+      scales:{
+        x:{title:{display:true,text:'x (ft)',font:{size:11}},ticks:{color:'#888780',font:{size:10},maxTicksLimit:6},grid:{color:'rgba(128,128,128,0.1)'}},
+        y:{title:{display:true,text:'P (psi)',font:{size:11}},ticks:{color:'#888780',font:{size:10}},grid:{color:'rgba(128,128,128,0.1)'}}
+      }
+    }
+  });
+}
+
+function buildTable(){
+  const uRef=uSum(NREF,xVal,tVal);
+  let html='', cumul=0;
+  const rows=Math.min(15,NREF);
+  for(let n=1;n<=rows;n++){
+    const lam=lambda(n), b=Bn(n), ex=Math.exp(-eta*lam*lam*tVal);
+    const t_val=b*Math.sin(lam*xVal)*ex;
+    cumul+=t_val;
+    const pct=Math.abs(uRef)>0.001?cumul/uRef*100:100;
+    const rem=100-Math.abs(pct);
+    let badge='';
+    if(rem<=1) badge='<span class="badge badge-ok">✓ &lt;1%</span>';
+    else if(rem<=5) badge='<span class="badge badge-warn">'+rem.toFixed(1)+'%</span>';
+    else badge='<span class="badge badge-bad">'+rem.toFixed(1)+'%</span>';
+    html+=`<tr>
+      <td>${n}</td>
+      <td>${(lam*1000).toFixed(4)}×10⁻³</td>
+      <td>${b.toFixed(2)}</td>
+      <td>${ex.toExponential(3)}</td>
+      <td>${t_val.toFixed(4)}</td>
+      <td>${cumul.toFixed(3)}</td>
+      <td>${Math.abs(pct).toFixed(2)}%</td>
+      <td>${badge}</td>
+    </tr>`;
+  }
+  document.getElementById('tbl-body').innerHTML=html;
+}
+
+function update(){
+  buildErrChart(); buildProfChart(); buildTable();
+}
+
+document.getElementById('sl-t').addEventListener('input',e=>{
+  tVal=+e.target.value;
+  document.getElementById('out-t').textContent=tVal;
+  update();
+});
+document.getElementById('sl-x').addEventListener('input',e=>{
+  xVal=Math.round(+e.target.value/100*L);
+  document.getElementById('out-x').textContent=xVal;
+  update();
+});
+
+update();
+</script>
